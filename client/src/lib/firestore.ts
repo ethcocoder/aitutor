@@ -10,11 +10,18 @@ export type StudyState = {
   xp: number;
   streak: number;
   conversationId?: string;
+  recentConversations?: ConversationSummary[];
 };
 
-export type ConversationSummary = StudyState & {
+export type ConversationSummary = {
   id: string;
   title: string;
+  role: "teacher" | "learner";
+  topic: string;
+  messages: StudyMessage[];
+  xp: number;
+  streak: number;
+  conversationId?: string;
   updatedAt?: number;
 };
 
@@ -66,15 +73,32 @@ function summaryFromData(id: string, data: Record<string, unknown>): Conversatio
   };
 }
 
+function recentFromData(value: unknown): ConversationSummary[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(item => {
+    if (!item || typeof item !== "object") return null;
+    const data = item as Record<string, unknown>;
+    const id = typeof data.id === "string" ? data.id : "";
+    return id ? summaryFromData(id, data) : null;
+  }).filter((item): item is ConversationSummary => Boolean(item)).slice(0, 25);
+}
+
 export async function loadStudyState(uid: string): Promise<StudyState | null> {
   const snapshot = await getDoc(studyStateRef(uid));
   if (!snapshot.exists()) return null;
-  return normalizeStudyState(snapshot.data() as Partial<StudyState>);
+  const data = snapshot.data() as Partial<StudyState> & { recentConversations?: unknown };
+  const state = normalizeStudyState(data);
+  const recentConversations = recentFromData(data.recentConversations);
+  return recentConversations.length ? { ...state, recentConversations } : state;
 }
 
 export async function saveStudyState(uid: string, state: StudyState): Promise<void> {
   const normalized = normalizeStudyState(state);
-  await setDoc(studyStateRef(uid), { ...normalized, updatedAt: serverTimestamp() }, { merge: true });
+  const recentConversations = (state.recentConversations || []).slice(0, 25).map(item => ({
+    ...summaryFromData(item.id, item as unknown as Record<string, unknown>),
+    messages: item.messages.slice(-80),
+  }));
+  await setDoc(studyStateRef(uid), { ...normalized, recentConversations, updatedAt: serverTimestamp() }, { merge: true });
 }
 
 export async function clearStudyState(uid: string): Promise<void> {

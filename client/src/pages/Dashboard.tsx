@@ -69,7 +69,7 @@ export default function Dashboard() {
     let active = true;
     if (!user) return;
     setFirestoreStatus("loading");
-    Promise.all([loadStudyState(user.uid), listConversations(user.uid)]).then(([state, recent]) => {
+    Promise.all([loadStudyState(user.uid), listConversations(user.uid).catch(() => [])]).then(([state, recent]) => {
       if (!active) return;
       if (state) {
         setRole(state.role);
@@ -79,7 +79,7 @@ export default function Dashboard() {
         setStreak(state.streak);
         setConversationId(state.conversationId || newConversationId());
       }
-      setConversations(recent);
+      setConversations(recent.length ? recent : state?.recentConversations || []);
       setFirestoreStatus("ready");
     }).catch(() => {
       if (active) setFirestoreStatus("offline");
@@ -90,8 +90,10 @@ export default function Dashboard() {
   useEffect(() => {
     if (!user || firestoreStatus !== "ready") return;
     const timer = window.setTimeout(() => {
-      const state = { role, topic, messages, xp, streak, conversationId };
-      Promise.all([saveStudyState(user.uid, state), saveConversation(user.uid, conversationId, state)]).then(() => listConversations(user.uid)).then(setConversations).catch(() => setFirestoreStatus("offline"));
+      const currentSummary: ConversationSummary = { id: conversationId, title: topic || "Untitled conversation", role, topic, messages, xp, streak, conversationId, updatedAt: Date.now() };
+      const nextRecent = [currentSummary, ...conversations.filter(item => item.id !== conversationId)].slice(0, 25);
+      const state = { role, topic, messages, xp, streak, conversationId, recentConversations: nextRecent };
+      Promise.all([saveStudyState(user.uid, state), saveConversation(user.uid, conversationId, state)]).then(() => listConversations(user.uid)).then(setConversations).catch(() => setConversations(nextRecent));
     }, 650);
     return () => window.clearTimeout(timer);
   }, [conversationId, firestoreStatus, messages, role, streak, topic, user, xp]);
@@ -140,14 +142,14 @@ export default function Dashboard() {
   const openConversation = async (summary: ConversationSummary) => {
     try {
       await archiveCurrentConversation();
-      const stored = user ? await loadConversation(user.uid, summary.id) : summary;
-      if (!stored) return;
-      setConversationId(stored.id);
-      setRole(stored.role);
-      setTopic(stored.topic);
-      setMessages(stored.messages);
-      setXp(stored.xp);
-      setStreak(stored.streak);
+      const stored = user ? await loadConversation(user.uid, summary.id).catch(() => null) : summary;
+      const selected = stored || summary;
+      setConversationId(selected.id);
+      setRole(selected.role);
+      setTopic(selected.topic);
+      setMessages(selected.messages);
+      setXp(selected.xp);
+      setStreak(selected.streak);
       setInput("");
       setError("");
       setMobileNav(false);
