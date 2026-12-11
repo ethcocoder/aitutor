@@ -13,7 +13,12 @@ export const chatRequestSchema = z.object({
 
 type ChatRequest = z.infer<typeof chatRequestSchema>;
 
-const model = () => process.env.GOOGLE_AI_MODEL || "gemini-3.5-flash-lite";
+type OpenAIChunk = {
+  choices?: Array<{ delta?: { content?: string } }>;
+};
+
+const geminiModel = () => process.env.GOOGLE_AI_MODEL || "gemini-3.5-flash-lite";
+const openAIModel = () => process.env.OPENAI_MODEL || "gpt-5-mini";
 
 function systemInstruction(request: ChatRequest) {
   const shared = `You are arc tutor, a warm and rigorous conversational tutor. The student's current topic is: ${request.topic}. Keep replies focused and readable, usually 2-5 short paragraphs. Do not use markdown tables. Never claim to have taken an action you did not take. If the topic is ambiguous, ask one clarifying question.`;
@@ -32,19 +37,24 @@ function toGeminiContents(request: ChatRequest) {
   }));
 }
 
-function extractText(payload: unknown) {
+function toOpenAIMessages(request: ChatRequest) {
+  return [
+    { role: "system", content: systemInstruction(request) },
+    ...request.messages.map(message => ({
+      role: message.sender === "ai" ? ("assistant" as const) : ("user" as const),
+      content: message.text,
+    })),
+  ];
+}
+
+function extractGeminiText(payload: unknown) {
   if (!payload || typeof payload !== "object") return "";
   const candidates = (payload as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates;
   return candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
 }
 
-export async function streamGeminiReply(request: ChatRequest, onText: (text: string) => void) {
-  const apiKey = process.env.GOOGLE_AI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GOOGLE_AI_API_KEY is not configured on the server");
-  }
-
-  const endpoint = new URL(`https://generativelanguage.googleapis.com/v1beta/models/${model()}:streamGenerateContent`);
+async function streamGeminiProvider(request: ChatRequest, onText: (text: string) => void, apiKey: string) {
+  const endpoint = new URL(`https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:streamGenerateContent`);
   endpoint.searchParams.set("alt", "sse");
   endpoint.searchParams.set("key", apiKey);
 
@@ -66,12 +76,11 @@ export async function streamGeminiReply(request: ChatRequest, onText: (text: str
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-
   const consumeEvent = (event: string) => {
     const data = event.split(/\r?\n/).find(line => line.startsWith("data:"))?.slice(5).trim();
     if (!data || data === "[DONE]") return;
     try {
-      const text = extractText(JSON.parse(data));
+      const text = extractGeminiText(JSON.parse(data));
       if (text) onText(text);
     } catch {
       // Ignore an incomplete SSE frame; the next chunk will contain the full JSON.
@@ -86,6 +95,33 @@ export async function streamGeminiReply(request: ChatRequest, onText: (text: str
     events.forEach(consumeEvent);
     if (done) break;
   }
-
   if (buffer.trim()) consumeEvent(buffer);
+}
+
+async function streamOpenAIReply(request: ChatRequest, onText: (text: string) => void, apiKey: string) {
+  const baseUrl = (process.env.OPENAI_API_BASE || "https://api.openai.com/v1").replace(/\/$/, "");
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: openAIModel(), messages: toOpenAIMessages(request), temperature: 0.65, max_completion_tokens: 700 }),
+  });
+
+  if (!response.ok || !response.body) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`OpenAI request failed (${response.status}): ${detail.slice(0, 500)}`);
+  }
+
+  const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  const text = payload.choices?.[0]?.message?.content || "";
+  if (text) onText(text);
+}
+
+export async function streamGeminiReply(request: ChatRequest, onText: (text: string) => void) {
+  const geminiKey = process.env.GOOGLE_AI_API_KEY;
+  if (geminiKey) return streamGeminiProvider(request, onText, geminiKey);
+
+  const openAIKey = process.env.OPENAI_API_KEY;
+  if (openAIKey) return streamOpenAIReply(request, onText, openAIKey);
+
+  throw new Error("No AI provider is configured. Set GOOGLE_AI_API_KEY or OPENAI_API_KEY on the server.");
 }

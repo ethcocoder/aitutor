@@ -31,9 +31,9 @@ export function createApp() {
     res.flushHeaders();
 
     try {
-      await streamGeminiReply(parsed.data, text => {
-        if (!res.writableEnded) res.write(`data: ${JSON.stringify({ text })}\n\n`);
-      });
+      let answer = "";
+      await streamGeminiReply(parsed.data, text => { answer += text; });
+      if (answer && !res.writableEnded) res.write(`data: ${JSON.stringify({ text: answer })}\n\n`);
       if (!res.writableEnded) res.end("data: [DONE]\n\n");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Google Gemini could not answer right now.";

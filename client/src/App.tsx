@@ -23,5 +23,5 @@ function Router() {
 }
 
 export default function App() {
-  return <ErrorBoundary><FirebaseAuthProvider><ThemeProvider defaultTheme="light"><TooltipProvider><Toaster /><Router /></TooltipProvider></ThemeProvider></FirebaseAuthProvider></ErrorBoundary>;
+  return <ErrorBoundary><FirebaseAuthProvider><ThemeProvider defaultTheme="light" switchable><TooltipProvider><Toaster /><Router /></TooltipProvider></ThemeProvider></FirebaseAuthProvider></ErrorBoundary>;
 }
