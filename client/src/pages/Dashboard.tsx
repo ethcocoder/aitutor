@@ -109,7 +109,12 @@ export default function Dashboard() {
   const archiveCurrentConversation = () => {
     if (!user || (!messages.length && !topic.trim())) return Promise.resolve();
     const state = { role, topic, messages, xp, streak, conversationId };
-    return saveConversation(user.uid, conversationId, state).then(() => listConversations(user.uid)).then(setConversations);
+    return saveConversation(user.uid, conversationId, state)
+      .then(() => listConversations(user.uid))
+      .then(setConversations)
+      .catch(() => {
+        // The current document snapshot remains the fallback when nested rules are not deployed yet.
+      });
   };
 
   const switchRole = (nextRole: Role) => {
